@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Carbon Biomass Prediction — Western Ghats</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+        }
+
+        #header {
+            padding: 12px 20px;
+            background: #16213e;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+
+        #header h1 {
+            font-size: 16px;
+            font-weight: 500;
+            color: #a8d8a8;
+        }
+
+        #controls {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        #controls label {
+            font-size: 13px;
+            color: #aaa;
+        }
+
+        #year-slider {
+            width: 200px;
+            accent-color: #4caf50;
+        }
+
+        #year-display {
+            font-size: 18px;
+            font-weight: 500;
+            color: #a8d8a8;
+            min-width: 48px;
+        }
+
+        #map {
+            height: calc(100vh - 54px);
+        }
+
+        .legend {
+            background: #16213eee;
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 12px;
+            color: #ccc;
+            line-height: 1.8;
+        }
+
+        .legend-title {
+            font-weight: 500;
+            color: #a8d8a8;
+            margin-bottom: 6px;
+        }
+
+        .legend-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .legend-box {
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+            flex-shrink: 0;
+        }
+
+        .info-box {
+            background: #16213eee;
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 12px;
+            color: #ccc;
+            min-width: 180px;
+        }
+
+        .info-box h4 {
+            color: #a8d8a8;
+            margin-bottom: 6px;
+            font-size: 13px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="header">
+        <h1>Carbon Biomass Prediction — Western Ghats</h1>
+        <div id="controls">
+            <label>Year:</label>
+            <input type="range" id="year-slider" min="2026" max="2035" value="2026" step="1" />
+            <span id="year-display">2026</span>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script>
+        const map = L.map('map').setView([11.5, 76.0], 7);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors',
+            opacity: 0.6
+        }).addTo(map);
+
+        function getColor(biomass) {
+            if (biomass > 120) return '#1a5c1a';
+            if (biomass > 100) return '#2d8c2d';
+            if (biomass > 80) return '#4caf50';
+            if (biomass > 60) return '#8bc34a';
+            if (biomass > 40) return '#cddc39';
+            if (biomass > 20) return '#ffeb3b';
+            return '#ff9800';
+        }
+
+        let allFeatures = [];
+        let currentYear = 2026;
+        let markersLayer = L.layerGroup().addTo(map);
+
+        fetch('biomass_predictions.geojson')
+            .then(res => res.json())
+            .then(data => {
+                allFeatures = data.features;
+
+                // Debug: print unique biomass values to confirm data varies
+                const sample = allFeatures[0];
+                console.log('Sample predictions:', sample.properties.predictions);
+
+                renderYear(currentYear);
+            });
+
+        function renderYear(year) {
+            markersLayer.clearLayers();
+
+            // Collect all biomass values for this year to normalize
+            const values = allFeatures
+                .map(f => f.properties.predictions[String(year)] ?? f.properties.predictions[year])
+                .filter(v => v !== undefined);
+
+            const minVal = Math.min(...values);
+            const maxVal = Math.max(...values);
+            console.log(`Year ${year}: min=${minVal.toFixed(1)}, max=${maxVal.toFixed(1)}`);
+
+            allFeatures.forEach(feature => {
+                const coords = feature.geometry.coordinates;
+                const props = feature.properties;
+
+                // Try both string and number key — JSON keys are always strings
+                const biomass = props.predictions[String(year)] ?? props.predictions[year];
+                if (biomass === undefined) return;
+
+                // Use L.circle (meters, zoom-stable) instead of L.circleMarker (pixels)
+                const circle = L.circle([coords[1], coords[0]], {
+                    radius: 5000,           // 5km fixed on ground
+                    fillColor: getColor(biomass),
+                    color: '#fff',
+                    weight: 0.5,
+                    opacity: 0.8,
+                    fillOpacity: 0.85
+                });
+
+                circle.bindPopup(`
+      <div style="font-family:sans-serif;min-width:160px">
+        <b style="color:#2d8c2d">Carbon Biomass</b><br>
+        <hr style="margin:4px 0">
+        <b>Year:</b> ${year}<br>
+        <b>Biomass:</b> ${biomass.toFixed(1)} t/ha<br>
+        <b>Avg (2026–2035):</b> ${props.avg_biomass.toFixed(1)} t/ha<br>
+        <b>Lat:</b> ${coords[1].toFixed(4)}<br>
+        <b>Lon:</b> ${coords[0].toFixed(4)}<br>
+        <hr style="margin:4px 0">
+        <b>All predictions:</b><br>
+        ${Object.entries(props.predictions)
+                        .map(([y, v]) => `${y}: <b>${v.toFixed(1)}</b> t/ha`)
+                        .join('<br>')}
+      </div>
+    `);
+
+                markersLayer.addLayer(circle);
+            });
+        }
+
+        const slider = document.getElementById('year-slider');
+        const display = document.getElementById('year-display');
+
+        slider.addEventListener('input', () => {
+            currentYear = parseInt(slider.value);
+            display.textContent = currentYear;
+            renderYear(currentYear);
+        });
+
+        // Legend
+        const legend = L.control({ position: 'bottomright' });
+        legend.onAdd = () => {
+            const div = L.DomUtil.create('div', 'legend');
+            div.innerHTML = `
+    <div class="legend-title">Biomass (t/ha)</div>
+    <div class="legend-row"><div class="legend-box" style="background:#1a5c1a"></div> &gt; 120</div>
+    <div class="legend-row"><div class="legend-box" style="background:#2d8c2d"></div> 100 – 120</div>
+    <div class="legend-row"><div class="legend-box" style="background:#4caf50"></div> 80 – 100</div>
+    <div class="legend-row"><div class="legend-box" style="background:#8bc34a"></div> 60 – 80</div>
+    <div class="legend-row"><div class="legend-box" style="background:#cddc39"></div> 40 – 60</div>
+    <div class="legend-row"><div class="legend-box" style="background:#ffeb3b"></div> 20 – 40</div>
+    <div class="legend-row"><div class="legend-box" style="background:#ff9800"></div> &lt; 20</div>
+  `;
+            return div;
+        };
+        legend.addTo(map);
+
+        const info = L.control({ position: 'topright' });
+        info.onAdd = () => {
+            const div = L.DomUtil.create('div', 'info-box');
+            div.innerHTML = `
+    <h4>How to use</h4>
+    Drag the year slider to see<br>
+    predicted biomass change<br>
+    from 2026 to 2035.<br><br>
+    Click any circle for details.
+  `;
+            return div;
+        };
+        info.addTo(map);
+    </script>
+</body>
+
+</html>
